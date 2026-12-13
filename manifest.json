@@ -1,0 +1,11 @@
+
+{
+  "name": "StatusMax",
+  "short_name": "StatusMax",
+  "description": "Prepare your photos and videos for WhatsApp Status.",
+  "start_url": "./Index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101827",
+  "theme_color": "#101827"
+}
