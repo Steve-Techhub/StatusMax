@@ -1,4 +1,5 @@
 
+
 document.addEventListener("DOMContentLoaded", function () {
 
   // GET HTML ELEMENTS
@@ -14,6 +15,104 @@ document.addEventListener("DOMContentLoaded", function () {
 
   const qualityButton = document.getElementById("qualityButton");
   const qualityResult = document.getElementById("qualityResult");
+
+  // FFMPEG INITIALIZATION
+
+  const ffmpeg = new FFmpegWASM.FFmpeg();
+  let ffmpegReady = false;
+
+  async function loadFFmpeg() {
+    if (ffmpegReady) return;
+
+    await ffmpeg.load({
+      coreURL: new URL(
+        "ffmpeg/ffmpeg-core.js",
+        document.baseURI
+      ).href,
+      wasmURL: new URL(
+        "ffmpeg/ffmpeg-core.wasm",
+        document.baseURI
+      ).href
+    });
+
+    ffmpegReady = true;
+  }
+
+  // ACTUAL VIDEO PROCESSING - CRF 20
+
+  /** @param {File} file */
+  async function processVideo(file) {
+
+    await loadFFmpeg();
+
+    const inputName = "input_video.mp4";
+    const outputName = "protected_video.mp4";
+
+    try {
+
+      try {
+        await ffmpeg.deleteFile(inputName);
+      } catch (error) {}
+
+      try {
+        await ffmpeg.deleteFile(outputName);
+      } catch (error) {}
+
+      await ffmpeg.writeFile(
+        inputName,
+        new Uint8Array(await file.arrayBuffer())
+      );
+
+      const exitCode = await ffmpeg.exec([
+        "-i", inputName,
+
+        "-map", "0:v:0",
+        "-map", "0:a?",
+
+        "-c:v", "libx264",
+        "-preset", "ultrafast",
+        "-crf", "20",
+
+        "-pix_fmt", "yuv420p",
+
+        "-c:a", "aac",
+        "-b:a", "128k",
+
+        "-movflags", "+faststart",
+
+        outputName
+      ]);
+
+      if (exitCode !== 0) {
+        throw new Error(
+          "Video encoding failed. Exit code: " + exitCode
+        );
+      }
+
+      const output = await ffmpeg.readFile(outputName);
+
+      if (!output || output.length === 0) {
+        throw new Error("The processed video is empty.");
+      }
+
+      return new File(
+        [output],
+        "StatusMax_Protected.mp4",
+        { type: "video/mp4" }
+      );
+
+    } finally {
+
+      try {
+        await ffmpeg.deleteFile(inputName);
+      } catch (error) {}
+
+      try {
+        await ffmpeg.deleteFile(outputName);
+      } catch (error) {}
+
+    }
+  }
 
   // VIDEO EDITOR ELEMENTS
 
@@ -35,7 +134,6 @@ document.addEventListener("DOMContentLoaded", function () {
   let exportStream = null;
   let exportChunks = [];
 
-
   // GET SELECTED FILES
 
   function getSelectedFiles() {
@@ -50,7 +148,6 @@ document.addEventListener("DOMContentLoaded", function () {
 
     return selectedFiles;
   }
-
 
   // DISPLAY MEDIA PREVIEWS
 
@@ -91,116 +188,294 @@ document.addEventListener("DOMContentLoaded", function () {
     shareMessage.textContent = "";
   }
 
-
   photoInput.addEventListener("change", showPreviews);
   videoInput.addEventListener("change", showPreviews);
-
 
   // QUALITY PROTECTOR
 
   qualityButton.addEventListener("click", async function () {
+
     const selectedFiles = getSelectedFiles();
 
     if (selectedFiles.length === 0) {
       qualityResult.textContent =
-        "Please select a photo or video first.";
+        "Please select a video first.";
       return;
     }
 
+    qualityButton.disabled = true;
     qualityResult.innerHTML = "";
 
-    for (const file of selectedFiles) {
-      const details = document.createElement("div");
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+    const heading = document.createElement("h3");
+    heading.textContent = "Video Quality Protection";
+    qualityResult.appendChild(heading);
 
-      const heading = document.createElement("strong");
+    // PROCESSING WAITING MESSAGE
 
-      heading.textContent = file.type.startsWith("image/")
-        ? "Photo"
-        : "Video";
+    const waitingMessage = document.createElement("p");
 
-      details.appendChild(heading);
+    waitingMessage.textContent =
+      "Please wait, your video is processing...";
 
-      const fileInfo = document.createElement("p");
+    waitingMessage.style.color = "#16a34a";
+    waitingMessage.style.fontWeight = "bold";
+    waitingMessage.style.margin = "10px 0";
 
-      fileInfo.textContent =
-        "File: " + file.name +
-        " | Format: " + (file.type || "Unknown") +
-        " | Size: " + sizeMB + " MB";
+    qualityResult.appendChild(waitingMessage);
 
-      details.appendChild(fileInfo);
+    let videoCount = 0;
+    let processedVideoCount = 0;
 
-      const mediaURL = URL.createObjectURL(file);
+    try {
 
-      try {
-        if (file.type.startsWith("image/")) {
-          const img = new Image();
-          img.src = mediaURL;
+      for (const file of selectedFiles) {
 
-          await img.decode();
+        const details = document.createElement("div");
 
-          const resolution = document.createElement("p");
+        const sizeMB =
+          (file.size / (1024 * 1024)).toFixed(2);
 
-          resolution.textContent =
-            "Resolution: " +
-            img.naturalWidth + " × " +
-            img.naturalHeight + " pixels";
+        const title = document.createElement("strong");
 
-          details.appendChild(resolution);
+        title.textContent = file.type.startsWith("video/")
+          ? "Video Quality Report"
+          : "Photo Quality Report";
 
-        } else if (file.type.startsWith("video/")) {
-          const video = document.createElement("video");
-          video.preload = "metadata";
-          video.src = mediaURL;
+        details.appendChild(title);
 
-          await new Promise(function (resolve, reject) {
-            video.onloadedmetadata = resolve;
-            video.onerror = reject;
-          });
+        const fileInfo = document.createElement("p");
 
-          const resolution = document.createElement("p");
+        fileInfo.textContent =
+          "File: " + file.name +
+          " | Format: " + (file.type || "Unknown") +
+          " | Size: " + sizeMB + " MB";
 
-          resolution.textContent =
-            "Resolution: " +
-            video.videoWidth + " × " +
-            video.videoHeight;
+        details.appendChild(fileInfo);
 
-          const duration = document.createElement("p");
+        const mediaURL = URL.createObjectURL(file);
 
-          duration.textContent =
-            "Duration: " +
-            video.duration.toFixed(1) + " seconds";
+        try {
 
-          details.appendChild(resolution);
-          details.appendChild(duration);
+          if (file.type.startsWith("video/")) {
+
+            videoCount++;
+
+            const video = document.createElement("video");
+            video.preload = "metadata";
+
+            await new Promise(function (resolve, reject) {
+              video.onloadedmetadata = resolve;
+              video.onerror = reject;
+              video.src = mediaURL;
+            });
+
+            const width = video.videoWidth;
+            const height = video.videoHeight;
+            const duration = video.duration;
+
+            const resolution = document.createElement("p");
+
+            resolution.textContent =
+              "Resolution: " + width + " × " +
+              height + " pixels";
+
+            details.appendChild(resolution);
+
+            const durationInfo = document.createElement("p");
+
+            durationInfo.textContent =
+              "Duration: " + duration.toFixed(1) +
+              " seconds";
+
+            details.appendChild(durationInfo);
+
+            if (duration > 0) {
+
+              const bitrate =
+                (file.size * 8 / duration / 1000000).toFixed(2);
+
+              const bitrateInfo = document.createElement("p");
+
+              bitrateInfo.textContent =
+                "Estimated average bitrate: " +
+                bitrate + " Mbps";
+
+              details.appendChild(bitrateInfo);
+            }
+
+            const recommendation = document.createElement("p");
+
+            recommendation.textContent =
+              Math.min(width, height) >= 1080
+                ? "Resolution assessment: Good. Avoid unnecessary resizing."
+                : "Resolution assessment: Below 1080 pixels on its shorter dimension. Avoid artificially enlarging it.";
+
+            details.appendChild(recommendation);
+
+            const protection = document.createElement("p");
+
+            protection.textContent =
+              "Preparing your video. Please wait...";
+
+            details.appendChild(protection);
+
+            // PROCESS VIDEO USING CRF 20
+
+            const processedFile = await processVideo(file);
+
+            processedVideoCount++;
+
+            protection.textContent =
+              "Video preparation completed! Your processed video is ready.";
+
+            // DOWNLOAD BUTTON
+
+            const downloadLink = document.createElement("a");
+
+            const protectedURL =
+              URL.createObjectURL(processedFile);
+
+            downloadLink.href = protectedURL;
+            downloadLink.download = processedFile.name;
+            downloadLink.textContent = "Download Protected Video";
+            downloadLink.style.display = "block";
+            downloadLink.style.margin = "10px 0";
+
+            details.appendChild(downloadLink);
+
+            // GREEN SHARE BUTTON
+
+            const shareProtectedButton =
+              document.createElement("button");
+
+            shareProtectedButton.type = "button";
+            shareProtectedButton.textContent =
+              "Share Protected Video";
+
+            shareProtectedButton.style.display = "block";
+            shareProtectedButton.style.margin = "10px 0";
+            shareProtectedButton.style.backgroundColor = "#25D366";
+            shareProtectedButton.style.color = "#ffffff";
+            shareProtectedButton.style.border = "none";
+            shareProtectedButton.style.padding = "12px 20px";
+            shareProtectedButton.style.borderRadius = "8px";
+            shareProtectedButton.style.fontWeight = "bold";
+            shareProtectedButton.style.cursor = "pointer";
+
+            shareProtectedButton.addEventListener(
+              "click",
+              async function () {
+
+                if (!navigator.share || !navigator.canShare) {
+                  alert("Sharing is not supported by this browser.");
+                  return;
+                }
+
+                const shareData = {
+                  files: [processedFile],
+                  title: "StatusMax Protected Video",
+                  text: "Video prepared with StatusMax."
+                };
+
+                if (!navigator.canShare({
+                  files: [processedFile]
+                })) {
+                  alert("Your browser cannot share this video.");
+                  return;
+                }
+
+                try {
+                  await navigator.share(shareData);
+                } catch (error) {
+                  if (error.name !== "AbortError") {
+                    alert("Unable to share video. Please try again.");
+                  }
+                }
+              }
+            );
+
+            details.appendChild(shareProtectedButton);
+
+            const warning = document.createElement("p");
+
+            warning.textContent =
+              "Note: WhatsApp may still compress your video when uploading it to Status.";
+
+            details.appendChild(warning);
+
+          } else if (file.type.startsWith("image/")) {
+
+            const img = new Image();
+            img.src = mediaURL;
+
+            await img.decode();
+
+            const resolution = document.createElement("p");
+
+            resolution.textContent =
+              "Resolution: " + img.naturalWidth +
+              " × " + img.naturalHeight + " pixels";
+
+            details.appendChild(resolution);
+
+            const protection = document.createElement("p");
+
+            protection.textContent =
+              "Original photo preserved without resizing.";
+
+            details.appendChild(protection);
+          }
+
+        } catch (error) {
+
+          const errorText = document.createElement("p");
+
+          errorText.textContent =
+            "Processing failed: " +
+            (error.message || String(error));
+
+          details.appendChild(errorText);
+
+        } finally {
+          URL.revokeObjectURL(mediaURL);
         }
 
-      } catch (error) {
-        const errorText = document.createElement("p");
+        qualityResult.appendChild(details);
 
-        errorText.textContent =
-          "Could not read media dimensions.";
-
-        details.appendChild(errorText);
-
-      } finally {
-        URL.revokeObjectURL(mediaURL);
+        const divider = document.createElement("hr");
+        qualityResult.appendChild(divider);
       }
 
-      const status = document.createElement("p");
+      const finalMessage = document.createElement("p");
 
-      status.textContent = "Original file unchanged.";
+      finalMessage.textContent = videoCount > 0
+        ? processedVideoCount === videoCount
+          ? "Video preparation finished! Use Share Protected Video to share your processed video."
+          : processedVideoCount + " of " + videoCount +
+            " videos were successfully prepared. Check the error messages above."
+        : "Photo analysis complete! Your original photos remain unchanged.";
 
-      details.appendChild(status);
+      // REMOVE WAITING MESSAGE WHEN PROCESSING FINISHES
 
-      qualityResult.appendChild(details);
+      waitingMessage.remove();
+
+      qualityResult.appendChild(finalMessage);
+
+    } catch (error) {
+
+      qualityResult.textContent =
+        "Something went wrong: " +
+        (error.message || String(error));
+
+    } finally {
+      qualityButton.disabled = false;
     }
   });
-
 
   // OPEN VIDEO EDITOR
 
   openEditorButton.addEventListener("click", function () {
+
     const selectedFiles = getSelectedFiles();
 
     const videoFile = selectedFiles.find(function (file) {
@@ -220,13 +495,13 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     editorVideoURL = URL.createObjectURL(videoFile);
-
     editorVideo.src = editorVideoURL;
 
     editorMessage.textContent =
       "Loading video information...";
 
     editorVideo.onloadedmetadata = function () {
+
       const duration = editorVideo.duration;
 
       startTime.value = "0";
@@ -244,10 +519,10 @@ document.addEventListener("DOMContentLoaded", function () {
     };
   });
 
-
   // PREVIEW TRIMMED VIDEO
 
   previewTrimButton.addEventListener("click", function () {
+
     const start = Number(startTime.value);
     const end = Number(endTime.value);
     const duration = editorVideo.duration;
@@ -271,9 +546,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     trimEnd = end;
-
     editorVideo.pause();
-
     editorVideo.currentTime = start;
 
     editorVideo.play().then(function () {
@@ -285,10 +558,10 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-
   // EXPORT TRIMMED VIDEO
 
   exportTrimButton.addEventListener("click", async function () {
+
     const start = Number(startTime.value);
     const end = Number(endTime.value);
     const duration = editorVideo.duration;
@@ -320,6 +593,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     try {
+
       exportTrimButton.disabled = true;
       downloadTrimmedVideo.hidden = true;
 
@@ -367,6 +641,7 @@ document.addEventListener("DOMContentLoaded", function () {
       };
 
       exportRecorder.onstop = function () {
+
         const blob = new Blob(exportChunks, {
           type: exportRecorder.mimeType || "video/webm"
         });
@@ -380,7 +655,6 @@ document.addEventListener("DOMContentLoaded", function () {
         if (blob.size === 0) {
           editorMessage.textContent =
             "Export failed. Please try again.";
-
           exportTrimButton.disabled = false;
           return;
         }
@@ -392,7 +666,6 @@ document.addEventListener("DOMContentLoaded", function () {
         trimmedVideoURL = URL.createObjectURL(blob);
 
         downloadTrimmedVideo.href = trimmedVideoURL;
-
         downloadTrimmedVideo.download =
           "StatusMax-trimmed-video.webm";
 
@@ -411,7 +684,6 @@ document.addEventListener("DOMContentLoaded", function () {
       exportRecorder.onerror = function () {
         editorMessage.textContent =
           "Video export encountered an error.";
-
         exportTrimButton.disabled = false;
       };
 
@@ -425,12 +697,14 @@ document.addEventListener("DOMContentLoaded", function () {
         "Exporting video... Keep this page open.";
 
     } catch (error) {
+
       if (
         exportRecorder &&
         exportRecorder.state === "recording"
       ) {
         exportRecorder.stop();
       } else {
+
         if (exportStream) {
           const tracks = exportStream.getTracks();
 
@@ -449,16 +723,16 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-
   // STOP PLAYBACK OR EXPORT AT SELECTED END TIME
 
   editorVideo.addEventListener("timeupdate", function () {
+
     if (
       trimEnd > 0 &&
       editorVideo.currentTime >= trimEnd
     ) {
-      editorVideo.pause();
 
+      editorVideo.pause();
       trimEnd = 0;
 
       if (
@@ -472,10 +746,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-
-  // WHATSAPP SHARING
+  // WHATSAPP SHARING - ORIGINAL SELECTED FILES
 
   shareButton.addEventListener("click", async function () {
+
     const selectedFiles = getSelectedFiles();
 
     if (selectedFiles.length === 0) {
@@ -509,6 +783,7 @@ document.addEventListener("DOMContentLoaded", function () {
         "Sharing completed or handed over to your selected app.";
 
     } catch (error) {
+
       if (error.name === "AbortError") {
         shareMessage.textContent = "Sharing cancelled.";
       } else {
@@ -523,21 +798,26 @@ document.addEventListener("DOMContentLoaded", function () {
 // REGISTER STATUSMAX SERVICE WORKER
 
 if ("serviceWorker" in navigator) {
+
   window.addEventListener("load", function () {
+
     navigator.serviceWorker
       .register("./service-worker.js")
+
       .then(function (registration) {
         console.log(
           "StatusMax offline support is ready!",
           registration
         );
       })
+
       .catch(function (error) {
         console.error(
           "Service Worker registration failed:",
           error
         );
       });
-  });
-}
 
+  });
+
+}
