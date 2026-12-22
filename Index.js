@@ -17,25 +17,35 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // FFMPEG INITIALIZATION
 
-  const ffmpeg = new FFmpegWASM.FFmpeg();
+  
+  // FFMPEG INITIALIZATION
+
+  let ffmpeg = null;
   let ffmpegReady = false;
 
   async function loadFFmpeg() {
     if (ffmpegReady) return;
 
+    if (
+      typeof FFmpegWASM === "undefined" ||
+      !FFmpegWASM.FFmpeg
+    ) {
+      throw new Error("FFmpeg engine could not be found.");
+    }
+
+    ffmpeg = new FFmpegWASM.FFmpeg();
+
+    const baseURL =
+      "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd";
+
     await ffmpeg.load({
-      coreURL: new URL(
-        "ffmpeg/ffmpeg-core.js",
-        document.baseURI
-      ).href,
-      wasmURL: new URL(
-        "ffmpeg/ffmpeg-core.wasm",
-        document.baseURI
-      ).href
+      coreURL: baseURL + "/ffmpeg-core.js",
+      wasmURL: baseURL + "/ffmpeg-core.wasm"
     });
 
     ffmpegReady = true;
   }
+
 
   // ACTUAL VIDEO PROCESSING - CRF 20
 
